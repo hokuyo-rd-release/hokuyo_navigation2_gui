@@ -43,7 +43,7 @@ const FIELDS = {
         { key: 'min_blocking_cells', name: '停止するセル数', step: 1, sliderMax: 60 },
     ],
     avoid: [
-        { key: 'avoid', name: '迂回する', step: 1, sliderMax: 1, derived: v => (v >= 0.5 ? 'する' : 'しない') },
+        { key: 'avoid', name: '迂回する', step: 1, check: true },
         { key: 'avoid_wait', name: '止まっているとみなすまで [s]', step: 0.1, sliderMax: 5.0 },
     ],
     other: [
@@ -610,23 +610,31 @@ function buildFields() {
                     <span class="pt-field__name"></span><span class="pt-field__key"></span>
                 </div>
                 <div class="pt-field__row">
-                    <input type="range"><input type="number"><span class="pt-field__derived"></span>
+                    ${f.check
+                        ? '<label class="pt-check pt-field__check"><input type="checkbox"><span class="pt-field__derived"></span></label>'
+                        : '<input type="range"><input type="number"><span class="pt-field__derived"></span>'}
                     <button type="button" class="pt-field__reset" hidden>既定に戻す</button>
                 </div>
                 <p class="pt-field__desc"></p>`;
             wrap.querySelector('.pt-field__name').textContent = f.name;
             wrap.querySelector('.pt-field__key').textContent = zk(f.key);
             wrap.querySelector('.pt-field__desc').textContent = spec?.description || '';
+            const check = wrap.querySelector('input[type="checkbox"]');
+            if (check) {
+                check.addEventListener('change', () => setValue(f.key, check.checked ? 1 : 0, { fromInput: true }));
+            }
             const range = wrap.querySelector('input[type="range"]');
             const num = wrap.querySelector('input[type="number"]');
-            for (const input of [range, num]) {
+            for (const input of check ? [] : [range, num]) {
                 input.min = spec?.min ?? 0;
                 input.max = spec?.max ?? 1;
                 input.step = f.step;
             }
-            if (f.sliderMax !== undefined) range.max = Math.min(spec?.max ?? f.sliderMax, f.sliderMax);
-            range.addEventListener('input', () => setValue(f.key, parseFloat(range.value), { fromInput: true }));
-            num.addEventListener('change', () => setValue(f.key, parseFloat(num.value), { fromInput: true }));
+            if (!check) {
+                if (f.sliderMax !== undefined) range.max = Math.min(spec?.max ?? f.sliderMax, f.sliderMax);
+                range.addEventListener('input', () => setValue(f.key, parseFloat(range.value), { fromInput: true }));
+                num.addEventListener('change', () => setValue(f.key, parseFloat(num.value), { fromInput: true }));
+            }
             // ウェイポイントの個別設定を消して、属性の値に戻す
             wrap.querySelector('.pt-field__reset').addEventListener('click', () => {
                 setWaypointOverride(f.key, null);
@@ -642,12 +650,18 @@ function refreshFields() {
         const wrap = document.querySelector(`.pt-field[data-key="${f.key}"]`);
         if (!wrap) continue;
         const v = z(f.key);
-        const range = wrap.querySelector('input[type="range"]');
-        const num = wrap.querySelector('input[type="number"]');
-        if (parseFloat(range.max) < v) range.max = v;  // 範囲を超える値もスライダーで表せるように
-        range.value = v;
-        if (document.activeElement !== num) num.value = v;
-        wrap.querySelector('.pt-field__derived').textContent = f.derived ? f.derived(v) : '';
+        const check = wrap.querySelector('input[type="checkbox"]');
+        if (check) {
+            check.checked = v >= 0.5;
+            wrap.querySelector('.pt-field__derived').textContent = check.checked ? 'する' : 'しない';
+        } else {
+            const range = wrap.querySelector('input[type="range"]');
+            const num = wrap.querySelector('input[type="number"]');
+            if (parseFloat(range.max) < v) range.max = v;  // 範囲を超える値もスライダーで表せるように
+            range.value = v;
+            if (document.activeElement !== num) num.value = v;
+            wrap.querySelector('.pt-field__derived').textContent = f.derived ? f.derived(v) : '';
+        }
         const wpField = inOverrideMode() && !f.global;
         const o = wpField ? targetOverride(f.key) : null;
         const overridden = wpField && o.some;
@@ -829,12 +843,22 @@ async function save(applyLive) {
             return;
         }
         state.saved = { ...state.values };
-        let text = data.message;
+        let text = 'obstacle_monitor.yaml: ' + data.message;
         if (data.live) {
             text += data.live.ok ? '\n走行中の obstacle_monitor にも反映しました。'
                                  : `\n走行中への反映に失敗しました: ${data.live.output || '(出力なし)'}`;
         }
-        setMessage(text, data.live && !data.live.ok);
+        let wpError = false;
+        if (state.wp.file && waypointEditsPending()) {
+            // ウェイポイントを選んで変えた値は yaml ではなくウェイポイントファイルの個別設定に入るため、一緒に保存する
+            try {
+                text += '\n' + await saveWaypointEdits();
+            } catch (err) {
+                text += `\nウェイポイントの個別設定を保存できませんでした: ${err.message || err}`;
+                wpError = true;
+            }
+        }
+        setMessage(text, (data.live && !data.live.ok) || wpError);
         refresh();
         loadLive();
     } catch (err) {
@@ -1031,29 +1055,32 @@ document.getElementById('pt-wp-clear').addEventListener('click', () => {
     refresh();
 });
 
+// ウェイポイントの個別設定 (保存していない変更) をファイルに書き込む。メッセージを返す。失敗したら例外
+async function saveWaypointEdits() {
+    const res = await fetch(`/api/obstacle_zone/waypoints/${encodeURIComponent(state.wp.file)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ edits: state.wp.edits }),
+    });
+    const data = await res.json();
+    if (data.status !== 'success') throw new Error(data.message);
+    const keep = state.wp.index;
+    await loadWaypoints(state.wp.file);
+    if (keep !== null && state.wp.list[keep]) {
+        wpIndexSelect.value = String(keep);
+        wpIndexSelect.dispatchEvent(new Event('change'));
+    }
+    return data.message + '\n走行中の waypoint_manager は 1 秒ほどでファイルを読み直し、いまの区間にも反映します' +
+        ' (ウェイポイントの数を変えたときは再起動が必要です)。';
+}
+
 document.getElementById('pt-wp-save').addEventListener('click', async () => {
     const button = document.getElementById('pt-wp-save');
     button.disabled = true;
     try {
-        const res = await fetch(`/api/obstacle_zone/waypoints/${encodeURIComponent(state.wp.file)}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ edits: state.wp.edits }),
-        });
-        const data = await res.json();
-        if (data.status !== 'success') {
-            setMessage(data.message, true);
-            return;
-        }
-        const keep = state.wp.index;
-        await loadWaypoints(state.wp.file);
-        if (keep !== null && state.wp.list[keep]) {
-            wpIndexSelect.value = String(keep);
-            wpIndexSelect.dispatchEvent(new Event('change'));
-        }
-        setMessage(data.message + '\n次にナビゲーションを起動したとき (waypoint_manager がファイルを読み直したとき) から使われます。');
+        setMessage(await saveWaypointEdits());
     } catch (err) {
-        setMessage(`保存できませんでした: ${err}`, true);
+        setMessage(`保存できませんでした: ${err.message || err}`, true);
     } finally {
         refreshWaypointPanel();
     }
