@@ -32,13 +32,15 @@ ZONE_FIELDS = {
     'costmap_margin': (float, 0.0, 1.5, '不感帯の外側で local_costmap に入れない幅 [m] (停止判定には使う)'),
     'lookahead': (float, 0.0, 20.0, '不感帯・costmap に入れない範囲を前方何 m のプランまで取るか [m]'),
     'lookbehind': (float, 0.0, 10.0, '不感帯・costmap に入れない範囲を後方何 m まで取るか [m]'),
+    'avoid': (int, 0, 1, '1 なら地図にない止まっている障害物 (荷物・止まっているロボットや人) を迂回する。歩いている人では止まって待つ'),
+    'avoid_wait': (float, 0.0, 10.0, 'この時間以上同じ場所に見え続けたら止まっている障害物として迂回する [s]'),
 }
 
 # 既定値 (obstacle_monitor.cpp と同じ)。pass_through だけ不感帯・costmap 除外がある
 ZONE_DEFAULTS = {
     'path_clearance_left': 0.45, 'path_clearance_right': 0.45, 'stop_distance': 2.0, 'stop_distance_back': 0.0,
     'min_blocking_cells': 2, 'deadband_left_ratio': 0.0, 'deadband_right_ratio': 0.0, 'costmap_margin': 0.0,
-    'lookahead': 6.0, 'lookbehind': 1.0,
+    'lookahead': 6.0, 'lookbehind': 1.0, 'avoid': 0, 'avoid_wait': 1.0,
 }
 ZONE_DEFAULTS_BY_TYPE = {
     'pass_through': {'deadband_left_ratio': 1.0, 'deadband_right_ratio': 0.0, 'costmap_margin': 0.35},

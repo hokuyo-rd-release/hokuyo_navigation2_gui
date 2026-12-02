@@ -42,6 +42,10 @@ const FIELDS = {
         { key: 'stop_distance_back', name: '後方の長さ [m]', step: 0.05, sliderMax: 2.0 },
         { key: 'min_blocking_cells', name: '停止するセル数', step: 1, sliderMax: 60 },
     ],
+    avoid: [
+        { key: 'avoid', name: '迂回する', step: 1, sliderMax: 1, derived: v => (v >= 0.5 ? 'する' : 'しない') },
+        { key: 'avoid_wait', name: '止まっているとみなすまで [s]', step: 0.1, sliderMax: 5.0 },
+    ],
     other: [
         { key: 'costmap_margin', name: 'costmap に入れない幅 [m]', step: 0.01, sliderMax: 1.0 },
         { key: 'zone_timeout', name: '指令途絶で normal に戻すまで [s] (全属性共通)', step: 0.1, sliderMax: 5.0,
@@ -67,9 +71,9 @@ function zk(field) {
 }
 // 表示・編集している範囲の項目の値。ウェイポイントを選んでいるときは、その属性の値に個別設定を重ねる
 function z(field) {
-    if (inWaypointMode() && !isGlobalField(field)) {
-        const ov = waypointOverrides(state.wp.index);
-        if (ov[field] !== undefined) return ov[field];
+    if (inOverrideMode() && !isGlobalField(field)) {
+        const o = targetOverride(field);
+        if (o.value !== undefined) return o.value;
     }
     return state.values[zk(field)];
 }
@@ -78,6 +82,31 @@ function z(field) {
 // state.wp.list[i].overrides はファイルの値、state.wp.edits[i] は保存していない変更 (null は「消す」)
 function inWaypointMode() {
     return state.wp.index !== null && state.wp.list[state.wp.index] !== undefined;
+}
+// ファイルを選び、番号を選んでいないとき: そのファイルの中の、編集中の属性のウェイポイントすべてに
+// 個別設定として書き込む (obstacle_monitor.yaml と他のファイルは変えない)
+function inFileMode() {
+    return !!state.wp.file && state.wp.index === null;
+}
+function inOverrideMode() {
+    return inWaypointMode() || inFileMode();
+}
+// 編集の対象になるウェイポイントの番号
+function editTargets() {
+    if (inWaypointMode()) return [state.wp.index];
+    if (inFileMode()) return state.wp.list.filter(w => w.type === state.type).map(w => w.index);
+    return [];
+}
+// 対象のウェイポイントの個別設定。すべて同じ値なら value、値が揃っていなければ mixed
+function targetOverride(field) {
+    const vals = editTargets().map(i => waypointOverrides(i)[field]);
+    const same = vals.length > 0 && vals.every(v => v === vals[0]);
+    return { value: same ? vals[0] : undefined, mixed: !same && vals.length > 0,
+             some: vals.some(v => v !== undefined) };
+}
+function noTargetsMessage() {
+    setMessage(`${state.wp.file}.json に属性 ${state.type} のウェイポイントはありません。` +
+               'ファイルを選んでいる間は obstacle_monitor.yaml を変えないため、この変更は使われません。', true);
 }
 function waypointOverrides(index) {
     const ov = { ...(state.wp.list[index]?.overrides || {}) };
@@ -89,10 +118,11 @@ function waypointOverrides(index) {
 function waypointEditsPending() {
     return Object.values(state.wp.edits).some(e => Object.keys(e).length > 0);
 }
-function setWaypointOverride(field, v) {
-    const i = state.wp.index;
-    if (!state.wp.edits[i]) state.wp.edits[i] = {};
-    state.wp.edits[i][field] = v;
+function setWaypointOverride(field, v, indices = editTargets()) {
+    for (const i of indices) {
+        if (!state.wp.edits[i]) state.wp.edits[i] = {};
+        state.wp.edits[i][field] = v;
+    }
 }
 
 const state = {
@@ -552,8 +582,14 @@ function setValue(key, v, { fromInput = false } = {}) {
     const field = Object.values(FIELDS).flat().find(f => f.key === key);
     const step = field?.step || 0.01;
     if (!fromInput) v = Math.round(v / step) * step;  // ドラッグはスライダーの刻みに合わせる
-    if (inWaypointMode() && !isGlobalField(key)) {
-        setWaypointOverride(key, clampToSpec(zk(key), v));  // ウェイポイントの個別設定として記録する
+    if (inOverrideMode() && !isGlobalField(key)) {
+        // ウェイポイントの個別設定として記録する (ファイルだけ選んでいるときは、その属性のウェイポイントすべて)
+        if (!editTargets().length) {
+            noTargetsMessage();
+            refresh();
+            return;
+        }
+        setWaypointOverride(key, clampToSpec(zk(key), v));
     } else {
         state.values[zk(key)] = clampToSpec(zk(key), v);
     }
@@ -612,12 +648,22 @@ function refreshFields() {
         range.value = v;
         if (document.activeElement !== num) num.value = v;
         wrap.querySelector('.pt-field__derived').textContent = f.derived ? f.derived(v) : '';
-        const wpField = inWaypointMode() && !f.global;
-        const overridden = wpField && waypointOverrides(state.wp.index)[f.key] !== undefined;
-        const pendingWp = wpField && state.wp.edits[state.wp.index]?.[f.key] !== undefined;
-        wrap.querySelector('.pt-field__key').textContent = wpField
-            ? (overridden ? `zone_${f.key} (#${state.wp.index} の個別設定)` : `${zk(f.key)} (属性の値)`)
-            : zk(f.key);
+        const wpField = inOverrideMode() && !f.global;
+        const o = wpField ? targetOverride(f.key) : null;
+        const overridden = wpField && o.some;
+        const pendingWp = wpField && editTargets().some(i => state.wp.edits[i]?.[f.key] !== undefined);
+        let keyText = zk(f.key);
+        if (wpField && inWaypointMode()) {
+            keyText = overridden ? `zone_${f.key} (#${state.wp.index} の個別設定)` : `${zk(f.key)} (属性の値)`;
+        } else if (wpField) {
+            const n = editTargets().length;
+            keyText = o.mixed && overridden
+                ? `zone_${f.key} (${state.type} の ${n} 個で値が違います。表示は属性の値。変えると全部揃えます)`
+                : overridden ? `zone_${f.key} (${state.type} の ${n} 個に個別設定)` : `${zk(f.key)} (属性の値)`;
+        } else if (f.global && inFileMode()) {
+            keyText = `${zk(f.key)} (obstacle_monitor.yaml・全ファイル共通)`;
+        }
+        wrap.querySelector('.pt-field__key').textContent = keyText;
         wrap.querySelector('.pt-field__reset').hidden = !overridden;
         wrap.classList.toggle('is-override', overridden);
         wrap.classList.toggle('is-changed', wpField ? pendingWp : v !== state.saved[zk(f.key)]);
@@ -808,7 +854,15 @@ const PRESETS = {
 
 document.querySelectorAll('[data-preset]').forEach(b => b.addEventListener('click', () => {
     for (const [field, v] of Object.entries(PRESETS[b.dataset.preset])) {
-        if (inWaypointMode()) setWaypointOverride(field, v); else state.values[zk(field)] = v;
+        if (inOverrideMode()) {
+            if (!editTargets().length) {
+                noTargetsMessage();
+                break;
+            }
+            setWaypointOverride(field, v);
+        } else {
+            state.values[zk(field)] = v;
+        }
     }
     refresh();
 }));
@@ -849,15 +903,23 @@ function refreshTypeTabs() {
     if (title) title.textContent = zoneLabel();
     const target = document.getElementById('pt-edit-target');
     if (target) {
-        target.textContent = inWaypointMode()
-            ? `編集中: ウェイポイント #${state.wp.index} の個別設定 (属性 ${state.type} の値に重ねる)`
-            : `編集中: 属性 ${state.type} の設定 (obstacle_monitor.yaml)`;
-        target.classList.toggle('is-waypoint', inWaypointMode());
+        if (inWaypointMode()) {
+            target.textContent = `編集中: ウェイポイント #${state.wp.index} の個別設定 (属性 ${state.type} の値に重ねる)`;
+        } else if (inFileMode()) {
+            const n = editTargets().length;
+            target.textContent = n
+                ? `編集中: ${state.wp.file}.json の属性 ${state.type} のウェイポイント ${n} 個 (個別設定として一括で書き込む)`
+                : `${state.wp.file}.json に属性 ${state.type} のウェイポイントはありません`;
+        } else {
+            target.textContent = `編集中: 属性 ${state.type} の設定 (obstacle_monitor.yaml・全ファイル共通)`;
+        }
+        target.classList.toggle('is-waypoint', inOverrideMode());
     }
 }
 
 function zoneLabel() {
-    return inWaypointMode() ? `#${state.wp.index} (${state.type})` : state.type;
+    if (inWaypointMode()) return `#${state.wp.index} (${state.type})`;
+    return inFileMode() ? `${state.type} (${state.wp.file})` : state.type;
 }
 
 // ---------------------------------------------------------------- ウェイポイントの選択・保存
@@ -879,7 +941,10 @@ function refreshWaypointPanel() {
     const status = document.getElementById('pt-wp-status');
     const pending = waypointEditsPending();
     document.getElementById('pt-wp-save').disabled = !pending;
-    document.getElementById('pt-wp-clear').disabled = !inWaypointMode();
+    const clear = document.getElementById('pt-wp-clear');
+    clear.disabled = !editTargets().some(i => Object.keys(waypointOverrides(i)).length > 0);
+    clear.textContent = inFileMode() ? `このファイルの ${state.type} の個別設定をすべて消す`
+                                     : 'このウェイポイントの個別設定をすべて消す';
     if (!state.wp.file) {
         status.textContent = 'ウェイポイントファイルを選ぶと、ウェイポイントごとに検出範囲を上書きできます。';
     } else if (inWaypointMode()) {
@@ -888,7 +953,12 @@ function refreshWaypointPanel() {
             `個別設定 ${n} 件 (オレンジ枠の項目)。それ以外は属性 ${state.type} の値です。` +
             (pending ? ' 保存していない変更があります。' : '');
     } else {
-        status.textContent = `${state.wp.list.length} 個のウェイポイント。番号を選ぶと、その区間の範囲を表示・編集します。` +
+        const n = editTargets().length;
+        status.textContent = `${state.wp.list.length} 個のウェイポイント。` +
+            (n ? `いま変えた値は、このファイルの属性 ${state.type} のウェイポイント ${n} 個に個別設定として書き込みます ` +
+                 '(すでにある個別設定も上書きします。obstacle_monitor.yaml と他のファイルは変わりません)。'
+               : `このファイルに属性 ${state.type} のウェイポイントはありません。`) +
+            '番号を選ぶと、その区間だけを表示・編集します。' +
             (pending ? ' 保存していない変更があります。' : '');
     }
 }
@@ -911,7 +981,7 @@ async function loadWaypointFiles() {
 
 async function loadWaypoints(name) {
     state.wp = { file: name, list: [], index: null, edits: {} };
-    wpIndexSelect.innerHTML = '<option value="">(属性の設定を編集)</option>';
+    wpIndexSelect.innerHTML = '<option value="">(このファイルの属性ごとに編集)</option>';
     if (name) {
         const res = await fetch(`/api/obstacle_zone/waypoints/${encodeURIComponent(name)}`);
         const data = await res.json();
@@ -955,8 +1025,9 @@ wpIndexSelect.addEventListener('change', () => {
 });
 
 document.getElementById('pt-wp-clear').addEventListener('click', () => {
-    if (!inWaypointMode()) return;
-    for (const f of Object.keys(waypointOverrides(state.wp.index))) setWaypointOverride(f, null);
+    for (const i of editTargets()) {
+        for (const f of Object.keys(waypointOverrides(i))) setWaypointOverride(f, null, [i]);
+    }
     refresh();
 });
 

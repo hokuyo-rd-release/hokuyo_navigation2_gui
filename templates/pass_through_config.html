@@ -67,7 +67,7 @@
                 <div class="pt-wp-row">
                     <label for="pt-wp-index">ウェイポイント</label>
                     <select id="pt-wp-index" class="pt-tool" disabled>
-                        <option value="">(属性の設定を編集)</option>
+                        <option value="">(このファイルの属性ごとに編集)</option>
                     </select>
                 </div>
                 <p class="pt-note" id="pt-wp-status"></p>
@@ -102,6 +102,18 @@
                 <h2 class="pt-section__title"><span class="pt-swatch pt-swatch--detect"></span>検出帯 (停止判定する範囲)</h2>
                 <div id="pt-fields-detect"></div>
                 <p class="pt-note" id="pt-capacity"></p>
+            </section>
+
+            <section class="pt-section">
+                <h2 class="pt-section__title"><span class="pt-swatch pt-swatch--avoid"></span>迂回 (地図にない止まっている障害物)</h2>
+                <div id="pt-fields-avoid"></div>
+                <p class="pt-note">
+                    「迂回する」にすると、止まっているとみなすまでの時間以上同じ場所に見え続けた障害物
+                    (荷物・止まっているロボットや人) を global_costmap に書き込み、プランナが地図の障害物も含めて
+                    避けた経路を作り直して迂回します。歩いている人では今までどおり止まって待ちます。
+                    迂回経路ができるまでと、迂回できないときは止まります。
+                    ウェイポイントごとに使う想定です (上の「ウェイポイント個別の設定」でウェイポイントを選んで設定)。
+                </p>
             </section>
 
             <section class="pt-section">

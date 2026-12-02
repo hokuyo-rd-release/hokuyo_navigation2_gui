@@ -403,3 +403,5 @@ select.pt-tool {
     font-size: 0.85em;
     cursor: pointer;
 }
+
+.pt-swatch--avoid { background: #1ad9ff; }  /* 迂回する止まっている障害物 (RViz の obstacle_monitor/markers と同じ水色) */

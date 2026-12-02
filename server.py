@@ -576,11 +576,15 @@ def select_rosbag():
                 metadata_path = pathlib.Path(full_path) / 'metadata.yaml'
                 if metadata_path.exists():
                     with open(metadata_path, 'r') as f:
-                        metadata = yaml.safe_load(f)
-                        if 'duration' in metadata:
-                            bag_duration_sec = metadata['duration'] / 1_000_000_000 
-                        elif 'rosbag2_bagfile_information' in metadata and 'duration' in metadata['rosbag2_bagfile_information']:
-                            bag_duration_sec = metadata['rosbag2_bagfile_information']['duration'] / 1_000_000_000
+                        metadata = yaml.safe_load(f) or {}
+                        # rosbag2 の metadata.yaml では duration は {nanoseconds: N} の辞書。
+                        # 古い形式に備えて数値もそのまま受け付ける。
+                        info = metadata.get('rosbag2_bagfile_information', metadata)
+                        duration = info.get('duration') if isinstance(info, dict) else None
+                        if isinstance(duration, dict):
+                            duration = duration.get('nanoseconds')
+                        if isinstance(duration, (int, float)):
+                            bag_duration_sec = duration / 1_000_000_000
             
             if bag_duration_sec > 0:
                 estimated_duration = round(bag_duration_sec)

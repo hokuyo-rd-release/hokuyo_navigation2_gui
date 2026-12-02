@@ -2339,6 +2339,8 @@
             { key: 'costmap_margin', label: 'costmap 除外 [m]', min: 0, max: 1.5 },
             { key: 'lookahead', label: '不感帯 前方 [m]', min: 0, max: 20 },
             { key: 'lookbehind', label: '不感帯 後方 [m]', min: 0, max: 10 },
+            { key: 'avoid', label: '迂回', min: 0, max: 1, integer: true },
+            { key: 'avoid_wait', label: '迂回までの待ち [s]', min: 0, max: 10 },
         ];
         function countZoneOverrides(attr) {
             if (!attr || typeof attr !== 'object') return 0;
@@ -2359,6 +2361,7 @@
                 xyTolerance: Math.max(0, number(attr.xy_tolerance, WAYPOINT_DEFAULT_XY_TOLERANCE)),
                 yawTolerance: Math.max(0, number(attr.yaw_tolerance, WAYPOINT_DEFAULT_YAW_TOLERANCE)),
                 zoneOverrides: countZoneOverrides(attr),
+                avoid: Number(attr.zone_avoid) >= 0.5,
             };
         }
 
@@ -2481,6 +2484,7 @@
                     lines.push(`到着 ${formatNumber(attr.xyTolerance)} m / `
                         + (yawIgnored ? '向き不問' : `±${formatNumber(THREE.MathUtils.radToDeg(attr.yawTolerance), 0)}°`));
                     lines.push(`向き ${formatNumber(THREE.MathUtils.radToDeg(yaw), 0)}°`);
+                    if (attr.avoid) lines.push('止まっている障害物を迂回する');
                     if (attr.zoneOverrides > 0) lines.push(`障害物検出: 個別設定 ${attr.zoneOverrides} 件`);
                     const label = makeGuideLabel(lines, `waypoint-guide-label--${attr.type}`);
                     // 球や距離ラベルと重ならないよう、円の外側 (向きと反対側) に置く
