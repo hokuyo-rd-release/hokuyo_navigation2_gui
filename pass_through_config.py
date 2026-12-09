@@ -173,6 +173,17 @@ def apply_live(values, timeout=20.0):
         os.unlink(path)
 
 
+def _flatten(d, prefix=''):
+    out = {}
+    for k, v in d.items():
+        key = f'{prefix}{k}'
+        if isinstance(v, dict):
+            out.update(_flatten(v, key + '.'))
+        else:
+            out[key] = v
+    return out
+
+
 def read_live(timeout=15.0):
     """実行中の obstacle_monitor の値を読む。動いていなければ None。"""
     try:
@@ -188,7 +199,8 @@ def read_live(timeout=15.0):
         return None
     for node in data.values():
         if isinstance(node, dict) and isinstance(node.get('ros__parameters'), dict):
-            p = node['ros__parameters']
+            # ros2 param dump は "zone.normal.avoid" を zone: {normal: {avoid: ..}} と入れ子で出すため、平らにする
+            p = _flatten(node['ros__parameters'])
             return {k: p.get(k) for k in EDITABLE_PARAMS}
     return None
 
